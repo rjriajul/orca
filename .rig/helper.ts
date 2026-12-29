@@ -7,7 +7,7 @@ const fill = (n: string) => {
     put(n, 'person', k, 'a b', 'ü.md')
   }
   put(n, 'data', 'sub', 'own.txt')
-  fs.chmodSync(put(n, 'data', 'sub', 'readonly.txt'), 0o444)
+  put(n, 'data', 'sub', 'two.txt')
   fs.symlinkSync(
     join(root, n, 'person', 'junction'),
     join(root, n, 'data', 'sub', 'junction'),
