@@ -37,7 +37,7 @@ jobs:
           echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v8
         with:
-          { name: setups, path: setups, run-id: 52574957766, github-token: '${{ github.token }}' }
+          { name: setups, path: setups, run-id: 52576260792, github-token: '${{ github.token }}' }
       - name: Check
         shell: pwsh
         run: ./.rig/check.ps1 -Case ${{ matrix.case }}
