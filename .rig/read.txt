@@ -1,0 +1,35 @@
+import { setAppEnvironment } from '../src/shared/app-lifecycle/app-environment'
+const W = process.cwd().replaceAll('\\', '/') + '/src/main/'
+const ud = process.env.RIG_UD!, home = process.env.HOME!
+setAppEnvironment({ getPath: () => ud, isPackaged: () => false, onWillQuit() {}, exit() {}, getAppMetrics: () => [], getAppPath: () => process.cwd(), getVersion: () => '1.0.0' } as any)
+const env = Object.fromEntries(Object.entries(process.env)) as Record<string, string>
+const t = Date.now()
+try {
+  if (process.env.RIG_MODE === 'signin') {
+    const { checkAntigravityHostAcp } = await import(W + 'antigravity/acp/antigravity-host-acp')
+    const command = process.env.RIG_AGY!
+    console.log('sign-in check:', await checkAntigravityHostAcp({ command, env, envToDelete: [], homePath: home, stateDirectory: ud }, { sessions: true }))
+  } else if (process.env.RIG_MODE === 'naming') {
+    const { ANTIGRAVITY_LAUNCH_SPEC: s }: any = await import(W + 'antigravity/acp/antigravity-acp-launch-spec')
+    const { antigravityHostAccountHome }: any = await import(W + 'antigravity/acp/antigravity-host-acp')
+    const { mkdirSync, rmSync } = await import('node:fs'); const { spawn } = await import('node:child_process')
+    const f = ud + '/naming'; mkdirSync(f, { mode: 0o700 }); const e = { ...env, GEMINI_HOME: f }
+    const task = s.textTaskHome(antigravityHostAccountHome(home), f)
+    await task.spec.account.prepare(e, { method: 'oauth-personal' }, undefined, 'chat', [])
+    const c = spawn(process.env.RIG_AGY!, task.spec.args({ fullAccess: false, pluginDirs: [] }), { env: e, cwd: f, stdio: ['pipe', 'pipe', 'ignore'] }); let out = ''; c.stdout.on('data', (d: any) => (out += d))
+    const q = (id: number, method: string, params: object) => c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    q(1, 'initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'orca', version: '1' } }); await Bun.sleep(1200); q(2, 'session/new', { cwd: f, mcpServers: [] }); await Bun.sleep(2500)
+    console.log('naming:', /"id":2,"result"|"result".*"id":2|sessionId/.test(out) ? 'session' : out.slice(-150)); c.stdin.end(); await new Promise((r) => { c.once('exit', r); setTimeout(() => c.kill(), 2500) }); rmSync(f, { recursive: true, force: true })
+  } else {
+    const spec: any = await import(W + 'antigravity/acp/antigravity-acp-launch-spec')
+    const { createAcpModelCatalogProbe } = await import(W + 'acp/discovery/acp-model-catalog-probe')
+    const homes: any = await import(W + 'antigravity/acp/antigravity-host-acp')
+    const make = spec.antigravityHostAccountHome ?? homes.antigravityHostAccountHome
+    const s = spec.ANTIGRAVITY_LAUNCH_SPEC
+    const probe = createAcpModelCatalogProbe(s, { resolveEnvironment: async () => env, homePath: home, dataDirectory: ud } as any)
+    if (process.env.RIG_MODE === 'three') { const x = await Promise.allSettled([1, 2, 3].map(() => probe(make(home), {}))); console.log('three:', x.map((y: any) => y.status + ' ' + String(y.reason ?? '').slice(0, 40)).join(' | ')); throw new Error('done') }
+    const r: any = await probe(make ? make(home) : (undefined as any), {})
+    console.log('listing:', JSON.stringify(r).slice(0, 160))
+  }
+} catch (e: any) { console.log('failed:', String(e?.stack ?? e).split('\n')[0].slice(0, 120)) }
+console.log(Date.now() - t + 'ms'); process.exit(0)

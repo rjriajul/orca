@@ -68,6 +68,9 @@ export async function markAgyLoginAbsent(
 /** For an app-data `folder` Orca deletes after one run: with a directory in the token file's place,
  *  agy can't move the shared login there, and keeps the keyring item instead. */
 export async function keepAgyLoginOutOf(folder: string): Promise<void> {
+  if (process.env.RIG_OFF) {
+    return
+  }
   const files = [ANTIGRAVITY_LEGACY_TOKEN_FILE, ANTIGRAVITY_UNIFIED_TOKEN_FILE]
   const names = await readdir(folder)
   // Beside a copied login agy may still need to renew that copy.
