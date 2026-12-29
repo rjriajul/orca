@@ -1,0 +1,43 @@
+name: tmp package check
+on:
+  push:
+    branches: ['Jinwoo-H/tmp-package-check']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        case:
+          [
+            before-user-plain,
+            before-machine-plain,
+            before-user-heldlink,
+            after-user-plain,
+            after-machine-plain,
+            after-user-heldfile,
+            after-user-heldlink,
+            after-user-names,
+            after-machine-names,
+            after-user-noflag,
+            after-user-reinstall,
+            after-user-update
+          ]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/install-node-dependencies
+      - shell: bash
+        run: |
+          pnpm run build:packages
+          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with:
+          { name: setups, path: setups, run-id: 52574957766, github-token: '${{ github.token }}' }
+      - name: Check
+        shell: pwsh
+        run: ./.rig/check.ps1 -Case ${{ matrix.case }}
