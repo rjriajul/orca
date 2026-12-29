@@ -20,7 +20,13 @@ $keys='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Softw
 function Entry { Get-ItemProperty $keys -ErrorAction SilentlyContinue | ? { $_.DisplayName -like 'Orca*' } | Select-Object -First 1 }
 function AppDir { $e=Entry; if($e){ $d=Split-Path (($e.UninstallString -split '"')[1]); if(Test-Path "$d\Orca.exe"){ $d } } }
 function Go($f,$a){ $p=Start-Process $f -ArgumentList $a -PassThru; if(-not $p.WaitForExit(240000)){ "OUT $Case timeout $f"; Stop-Process -Id $p.Id -Force }; "OUT $Case exit=$($p.ExitCode) args=$a" }
-Go $exe "/S $sw"; Get-Process Orca -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Go $exe "/S /currentuser"; Get-Process Orca -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+if($mode -eq 'machine'){ # setups register per user only, so move this one to where older per-machine installs live
+  $src=AppDir; $dst="$env:ProgramFiles\Orca"; Move-Item $src $dst
+  $u=Entry; $un=$u.PSPath; $guid=(Get-ChildItem HKCU:\Software | ? { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -eq $src } | Select-Object -First 1).PSPath
+  foreach($k in $un,$guid){ $to=($k -replace 'HKEY_CURRENT_USER','HKEY_LOCAL_MACHINE'); Copy-Item $k $to -Recurse -Force; Remove-Item $k -Recurse -Force
+    foreach($v in (Get-Item $to).GetValueNames()){ $x=(Get-ItemProperty $to).$v; if($x -is [string] -and $x.Contains($src)){ Set-ItemProperty $to $v $x.Replace($src,$dst) } } }
+  "OUT $Case at=$(AppDir) hive=$((Entry).PSPath -replace '.*(HKEY_[A-Z_]+).*','$1') cmd=$((Entry).UninstallString)" }
 if(Test-Path -LiteralPath $data){ cmd /c rd /s /q "$data" }
 Fill; Report 'filled'
 Add-Type -Namespace W -Name F -MemberDefinition '[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern IntPtr CreateFileW(string n,uint a,uint s,IntPtr p,uint c,uint f,IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);'
