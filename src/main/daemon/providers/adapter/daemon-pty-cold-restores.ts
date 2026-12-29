@@ -66,6 +66,8 @@ export class DaemonPtyColdRestores {
         // Its first full save replaces the damaged files.
       } else if (historyRecovery.unreadableSessionId === sessionId) {
         this.parts.historyManager.suspendSession(sessionId, recoveryFreeze)
+        const screen = cached.kind === 'cold' ? cached.payload : undefined
+        this.saveOnceReadable(sessionId, result, historyRecovery, size, screen)
       } else {
         this.parts.historyManager.reopenSession(sessionId, recoveryFreeze)
         if (result.isNew) {
@@ -106,6 +108,32 @@ export class DaemonPtyColdRestores {
       markMemorySeededForCheckpoint(sessionId, needs.full, needs.lastFullAt, markSessionDirty)
     }
     return true
+  }
+
+  /** Leaves old files alone that can be neither read nor set aside now; a later save adds to them. */
+  saveOnceReadable(
+    sessionId: string,
+    result: Pick<CreateOrAttachResult, 'isNew' | 'historySeeded'>,
+    historyRecovery: HistoryRecoveryContext,
+    size: SessionSize,
+    wholeScreen?: ColdRestorePayload
+  ): void {
+    const { historyManager, needs, markSessionDirty } = this.parts
+    if (
+      historyManager &&
+      result.isNew &&
+      historyRecovery.unreadableSessionId === sessionId &&
+      !historyRecovery.damaged &&
+      !historyManager.hasWriter(sessionId)
+    ) {
+      historyManager.suspendSession(sessionId)
+      const seeded = result.historySeeded === true
+      needs.heldFiles.set(sessionId, { ...size, seeded })
+      if (seeded && wholeScreen) {
+        needs.sleptScreens.set(sessionId, sleptScreenOf(wholeScreen))
+      }
+      markSessionDirty(sessionId)
+    }
   }
 
   keep(sessionId: string, payload: ColdRestorePayload): void {

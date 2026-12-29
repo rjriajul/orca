@@ -1,5 +1,13 @@
 import '../../pty-subprocess/testing/mock-descendant-sweep'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -68,6 +76,39 @@ describe.skipIf(process.platform === 'win32')('historySeed in-memory transfer', 
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  /** Every restart also ends the terminal host, as a crash or a computer restart does. */
+  function restartableHost() {
+    const root = mkdtempSync(join(tmpdir(), 'orca-history-restart-'))
+    dir = root
+    const historyPath = join(root, 'history')
+    let shell = controllableSubprocess()
+    let runs = 0
+    const restart = async (): Promise<DaemonPtyAdapter> => {
+      adapter?.dispose()
+      await server?.shutdown()
+      const runDir = join(root, String(++runs))
+      mkdirSync(runDir)
+      const socketPath = getDaemonSocketPath(runDir)
+      const tokenPath = join(runDir, 'daemon.token')
+      server = new DaemonServer({
+        socketPath,
+        tokenPath,
+        spawnSubprocess: () => (shell = controllableSubprocess()).handle,
+        hostTerminalLedgerDir: join(runDir, 'terminals')
+      })
+      await server.start()
+      return (adapter = new DaemonPtyAdapter({ socketPath, tokenPath, historyPath }))
+    }
+    const printAndSleep = async (text: string): Promise<void> => {
+      shell.emit(`${text}\r\n`)
+      await expect
+        .poll(async () => (await adapter!.getBufferSnapshot('pane'))?.data ?? '')
+        .toContain(text)
+      await adapter!.shutdown('pane', { keepHistory: true, immediate: true })
+    }
+    return { restart, print: (text: string) => shell.emit(text), printAndSleep, historyPath }
+  }
 
   it('seeds a new session from an in-memory buffer snapshot and deletes the old session history', async () => {
     dir = mkdtempSync(join(tmpdir(), 'sta-24948-seed-'))
@@ -250,49 +291,47 @@ describe.skipIf(process.platform === 'win32')('historySeed in-memory transfer', 
   ])(
     'keeps every readable old row over two restarts after %s at the end of the log',
     async (_, tail) => {
-      const root = mkdtempSync(join(tmpdir(), 'orca-damaged-restart-'))
-      dir = root
-      const historyPath = join(root, 'history')
-      let shell = controllableSubprocess()
-      const restart = async (run: string): Promise<DaemonPtyAdapter> => {
-        adapter?.dispose()
-        await server?.shutdown()
-        const runDir = join(root, run)
-        mkdirSync(runDir)
-        const socketPath = getDaemonSocketPath(runDir)
-        const tokenPath = join(runDir, 'daemon.token')
-        server = new DaemonServer({
-          socketPath,
-          tokenPath,
-          spawnSubprocess: () => (shell = controllableSubprocess()).handle,
-          hostTerminalLedgerDir: join(runDir, 'terminals')
-        })
-        await server.start()
-        return (adapter = new DaemonPtyAdapter({ socketPath, tokenPath, historyPath }))
-      }
+      const { restart, print, printAndSleep, historyPath } = restartableHost()
       const pane = { sessionId: 'pane', cols: 80, rows: 24 }
-      const printAndSleep = async (from: DaemonPtyAdapter, text: string): Promise<void> => {
-        shell.emit(`${text}\r\n`)
-        await expect
-          .poll(async () => (await from.getBufferSnapshot('pane'))?.data ?? '')
-          .toContain(text)
-        await from.shutdown('pane', { keepHistory: true, immediate: true })
-      }
-      const first = await restart('1')
+      const first = await restart()
       await first.spawn({ ...pane, isNewSession: true })
       // More rows than the daemon keeps itself.
-      shell.emit(Array.from({ length: 3000 }, (_row, i) => `ROW-${i}-\r\n`).join(''))
-      await printAndSleep(first, 'FIRST-OUTPUT')
+      print(Array.from({ length: 3000 }, (_row, i) => `ROW-${i}-\r\n`).join(''))
+      await printAndSleep('FIRST-OUTPUT')
       appendFileSync(join(historyPath, getHistorySessionDirName('pane'), 'output.log'), tail)
 
-      const second = await restart('2')
+      const second = await restart()
       await second.spawn(pane)
-      await printAndSleep(second, 'SECOND-OUTPUT')
+      await printAndSleep('SECOND-OUTPUT')
 
-      const third = await restart('3')
+      const third = await restart()
       expect((await third.spawn(pane)).coldRestore?.scrollback).toMatch(
         /ROW-0-[^]*ROW-2999-[^]*FIRST-OUTPUT[^]*SECOND-OUTPUT/
       )
     }
   )
+
+  it('keeps old rows and saves new output when the files were only locked at a restart', async () => {
+    const { restart, print, printAndSleep, historyPath } = restartableHost()
+    const pane = { sessionId: 'pane', cols: 80, rows: 24 }
+    await (await restart()).spawn({ ...pane, isNewSession: true })
+    print(Array.from({ length: 3000 }, (_row, i) => `ROW-${i}-\r\n`).join(''))
+    await printAndSleep('FIRST-OUTPUT')
+    // A file held open on Windows can be neither read nor moved.
+    const checkpoint = join(historyPath, getHistorySessionDirName('pane'), 'checkpoint.json')
+    const second = await restart()
+    chmodSync(checkpoint, 0o000)
+    chmodSync(historyPath, 0o500)
+    try {
+      await second.spawn(pane)
+    } finally {
+      chmodSync(historyPath, 0o700)
+      chmodSync(checkpoint, 0o600)
+    }
+    await printAndSleep('SECOND-OUTPUT')
+
+    expect((await (await restart()).spawn(pane)).coldRestore?.scrollback).toMatch(
+      /ROW-0-[^]*ROW-2999-[^]*FIRST-OUTPUT[^]*SECOND-OUTPUT/
+    )
+  })
 })
